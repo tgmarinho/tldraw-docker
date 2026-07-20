@@ -7,7 +7,7 @@ Self-hosted tldraw whiteboard with SQLite backend for persistent storage across 
 - **Persistent Storage**: All drawings saved to SQLite database
 - **Shared Across Computers**: Access your work from any computer
 - **Auto-save**: Changes automatically saved every second
-- **Docker Volume**: Data persists across container restarts
+- **Docker Volume**: Data persists across container rebuilds without creating a repo-local database file
 - **Lightweight**: Uses SQLite instead of heavy databases
 
 ## Setup
@@ -16,12 +16,7 @@ Self-hosted tldraw whiteboard with SQLite backend for persistent storage across 
 docker compose up -d --build
 ```
 
-Open **http://tldraw.localhost**
-
-> If `tldraw.localhost` doesn't resolve, add to `/etc/hosts`:
-> ```
-> 127.0.0.1 tldraw.localhost
-> ```
+Open **http://localhost:5173**
 
 ## How It Works
 
@@ -29,30 +24,24 @@ Open **http://tldraw.localhost**
 
 1. **Frontend** (React + Tldraw): Creates and edits drawings
 2. **Backend** (Node.js + Express): Serves static files + REST API
-3. **Database** (SQLite): Stores document snapshots in `./data/tldraw.db`
-4. **Local Directory Mount**: Database persists in your project folder
+3. **Database** (SQLite): Stores document snapshots in `/data/tldraw.db` inside Docker
+4. **Docker Volume**: Database persists in the `tldraw-docker_tldraw-data` volume
 
 ```
-User Browser → Single Node.js Server (port 80) → SQLite DB
+User Browser → Single Node.js Server (port 5173) → SQLite DB
                ├─ Serves static files                ↓
-               └─ REST API (/api/*)           ./data/tldraw.db
+               └─ REST API (/api/*)           Docker volume
 ```
 
 ### Data Persistence
 
-- Drawings are stored in a SQLite database file: `./data/tldraw.db`
-- The database file is in your project's `data` folder (not inside the container)
-- To move to another computer, just copy the entire project folder
-- No need to export/import Docker volumes
+- Drawings are stored in a SQLite database file at `/data/tldraw.db`
+- The database file lives in a Docker volume, not in the repo directory
+- Rebuilding or replacing the container keeps the data as long as the volume is not deleted
 
 ## Configuration
 
-**Change domain** — edit `docker-compose.yml`:
-```yaml
-- "traefik.http.routers.tldraw.rule=Host(`whiteboard.yourdomain.com`)"
-```
-
-**Change port** — if port 80 is in use:
+**Change port** — if port 5173 is in use:
 ```yaml
 ports:
   - "8080:80"
@@ -62,51 +51,44 @@ ports:
 
 ### Backup Your Data
 
-Your database is stored locally at `./data/tldraw.db`. Just copy this file or the entire project folder.
+Your database is stored in the Docker volume `tldraw-docker_tldraw-data`.
 
 ```bash
-# Backup the database file
-cp ./data/tldraw.db ./tldraw-backup.db
-
-# Or backup entire project
-tar czf tldraw-backup.tar.gz .
+# Backup the database file from the Docker volume
+docker run --rm -v tldraw-docker_tldraw-data:/data -v "$PWD":/backup alpine \
+  cp /data/tldraw.db /backup/tldraw-backup.db
 ```
 
 ### Move to Another Computer
 
-Simply copy your entire project folder to the new computer. The `data` directory contains your database.
+Copy the project folder and restore the database backup into the Docker volume.
 
 ```bash
-# On Computer A
-tar czf tldraw-project.tar.gz /path/to/tldraw
-
-# Transfer tldraw-project.tar.gz to Computer B
-
-# On Computer B
-tar xzf tldraw-project.tar.gz
-cd tldraw
+# On the new computer, from the project directory
 docker compose up -d --build
+docker compose stop
+docker run --rm -v tldraw-docker_tldraw-data:/data -v "$PWD":/backup alpine \
+  cp /backup/tldraw-backup.db /data/tldraw.db
+docker compose up -d
 ```
 
 ### Reset All Data
 
 ```bash
-rm -rf ./data
-docker compose restart
+docker compose down -v
+docker compose up -d --build
 ```
 
 ## Architecture
 
 ```
 ├── Dockerfile              # Single container build
-├── docker-compose.yml      # Traefik + app
+├── docker-compose.yml      # App container + Docker volume
 ├── server.js               # Serves static files + REST API
 ├── src/
 │   ├── App.jsx             # Tldraw with backend sync
 │   ├── main.jsx
 │   └── utils.js            # Throttle helper
-├── data/
-│   └── tldraw.db           # SQLite database (auto-created)
 ├── package.json            # All dependencies
 └── vite.config.js
 ```
